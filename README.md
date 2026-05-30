@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Hospital Resource Optimization System
 
 A comprehensive full-stack web application for intelligent emergency response and hospital resource optimization using advanced algorithms and real-time data management.
@@ -319,3 +320,6 @@ Hospital Resource Optimization System - Healthcare IT Solution
 **Version**: 1.0.0
 
 **Last Updated**: December 2024
+=======
+# hospital-resources
+>>>>>>> c89557fc33a52551d0792d04931827aef9fb6a6e
