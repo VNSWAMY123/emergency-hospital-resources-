@@ -1,0 +1,351 @@
+'use client';
+
+import React, { useState, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
+import { Badge } from '../components/ui/Badge';
+import { 
+  INDIA_HOSPITALS, INDIA_AMBULANCES, EMERGENCY_NODES, 
+  DISEASES_AND_EMERGENCIES, SEVERITY_COLORS, CITY_CENTER, EMERGENCY_ALERTS 
+} from '../lib/indiaData';
+
+const MapWithNoSSR = dynamic(() => import('../components/IndiaMap'), { ssr: false });
+
+type Disease = typeof DISEASES_AND_EMERGENCIES[0];
+type Node = typeof EMERGENCY_NODES[0];
+
+interface ActiveEmergency {
+  id: string;
+  node: Node;
+  disease: Disease;
+  ambulance: typeof INDIA_AMBULANCES[0] | null;
+  hospital: typeof INDIA_HOSPITALS[0] | null;
+  status: string;
+  time: string;
+}
+
+const severityClass: Record<string, string> = {
+  critical: 'bg-red-500/20 text-red-400 border-red-500/50',
+  high: 'bg-orange-500/20 text-orange-400 border-orange-500/50',
+  medium: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50',
+  low: 'bg-green-500/20 text-green-400 border-green-500/50',
+};
+
+export default function IndiaEmergencyDashboard() {
+  const [selectedNode, setSelectedNode] = useState<Node | null>(null);
+  const [selectedDisease, setSelectedDisease] = useState<Disease | null>(null);
+  const [activeEmergencies, setActiveEmergencies] = useState<ActiveEmergency[]>([]);
+  const [dispatchLog, setDispatchLog] = useState<string[]>([]);
+  const [searchDisease, setSearchDisease] = useState('');
+  const [filterCategory, setFilterCategory] = useState('All');
+  const [filterSeverity, setFilterSeverity] = useState('All');
+  const [isDispatching, setIsDispatching] = useState(false);
+  const counterRef = useRef(2050);
+
+  const categories = ['All', ...Array.from(new Set(DISEASES_AND_EMERGENCIES.map(d => d.category)))];
+  const severities = ['All', 'critical', 'high', 'medium', 'low'];
+
+  const filteredDiseases = DISEASES_AND_EMERGENCIES.filter(d => {
+    const matchSearch = d.name.toLowerCase().includes(searchDisease.toLowerCase()) || d.icdCode.toLowerCase().includes(searchDisease.toLowerCase());
+    const matchCat = filterCategory === 'All' || d.category === filterCategory;
+    const matchSev = filterSeverity === 'All' || d.severity === filterSeverity;
+    return matchSearch && matchCat && matchSev;
+  });
+
+  const findNearestAmbulance = useCallback((node: Node) => {
+    const available = INDIA_AMBULANCES.filter(a => a.status === 'available');
+    if (!available.length) return null;
+    return available.reduce((nearest, amb) => {
+      const dNearest = Math.hypot(nearest.pos[0] - node.pos[0], nearest.pos[1] - node.pos[1]);
+      const dCurr = Math.hypot(amb.pos[0] - node.pos[0], amb.pos[1] - node.pos[1]);
+      return dCurr < dNearest ? amb : nearest;
+    });
+  }, []);
+
+  const findBestHospital = useCallback((disease: Disease) => {
+    const candidates = INDIA_HOSPITALS
+      .filter(h => disease.requiresICU ? h.icuAvail > 0 : h.generalAvail > 0)
+      .filter(h => h.specialties.some(s => s.toLowerCase().includes(disease.specialist.toLowerCase().split(' ')[0])) || true);
+    if (!candidates.length) return INDIA_HOSPITALS[0];
+    return candidates.reduce((best, h) => {
+      const bScore = (best.icuAvail * 3) + best.generalAvail + best.doctorsAvail;
+      const cScore = (h.icuAvail * 3) + h.generalAvail + h.doctorsAvail;
+      return cScore > bScore ? h : best;
+    });
+  }, []);
+
+  const dispatchEmergency = () => {
+    if (!selectedNode || !selectedDisease) return;
+    setIsDispatching(true);
+
+    setTimeout(() => {
+      const amb = findNearestAmbulance(selectedNode);
+      const hosp = findBestHospital(selectedDisease);
+      const id = `EM-${counterRef.current++}`;
+      const now = new Date().toLocaleTimeString('en-IN');
+
+      const newEmergency: ActiveEmergency = {
+        id,
+        node: selectedNode,
+        disease: selectedDisease,
+        ambulance: amb,
+        hospital: hosp,
+        status: amb ? 'Ambulance Assigned' : 'Waiting',
+        time: 'Just now',
+      };
+
+      setActiveEmergencies(prev => [newEmergency, ...prev.slice(0, 9)]);
+      setDispatchLog(prev => [
+        `[${now}] ${id} → ${selectedNode.name} → ${selectedDisease.name} → ${amb?.id ?? 'No amb avail'} → ${hosp?.short ?? 'N/A'}`,
+        ...prev.slice(0, 19),
+      ]);
+
+      setSelectedNode(null);
+      setSelectedDisease(null);
+      setIsDispatching(false);
+    }, 1200);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-100 flex items-center gap-3">
+            <span className="text-2xl">🇮🇳</span>
+            Bengaluru Emergency Response
+          </h1>
+          <p className="text-slate-400 mt-1 text-sm">
+            108 BEMS & Private Network · Bruhat Bengaluru Mahanagara Palike (BBMP)
+          </p>
+        </div>
+        <div className="flex items-center gap-3 text-sm">
+          <div className="flex items-center gap-1.5 text-green-400">
+            <span className="relative flex h-2.5 w-2.5"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" /><span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500" /></span>
+            BEMS Online
+          </div>
+          <div className="glass-sm px-3 py-1.5 rounded-lg text-slate-300">
+            📍 Bengaluru, Karnataka
+          </div>
+        </div>
+      </div>
+
+      {/* Dispatch Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        {/* STEP 1: Select Emergency Node */}
+        <Card className="glass border border-blue-500/30">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-blue-400 flex items-center gap-2 text-base">
+              <span className="flex items-center justify-center w-6 h-6 rounded-full bg-blue-500/20 text-blue-400 text-xs font-bold border border-blue-500/40">1</span>
+              Select Emergency Location
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 max-h-72 overflow-y-auto">
+            {EMERGENCY_NODES.map(node => (
+              <button
+                key={node.id}
+                onClick={() => setSelectedNode(prev => prev?.id === node.id ? null : node)}
+                className={`w-full text-left p-3 rounded-lg border transition-all duration-200 text-sm hover:-translate-y-0.5 ${
+                  selectedNode?.id === node.id
+                    ? 'bg-blue-500/20 border-blue-400 text-blue-200 shadow-[0_0_15px_rgba(59,130,246,0.2)]'
+                    : 'bg-slate-800/40 border-slate-700/50 text-slate-300 hover:border-blue-500/40 hover:bg-slate-800/80 hover:shadow-lg'
+                }`}
+              >
+                <div className="font-medium">{node.name}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{node.area} · {node.id}</div>
+              </button>
+            ))}
+          </CardContent>
+        </Card>
+
+        {/* STEP 2: Select Disease */}
+        <Card className="glass border border-orange-500/30 lg:col-span-2">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-orange-400 flex items-center gap-2 text-base">
+                <span className="flex items-center justify-center w-6 h-6 rounded-full bg-orange-500/20 text-orange-400 text-xs font-bold border border-orange-500/40">2</span>
+                Select Emergency Type / Disease
+              </CardTitle>
+              {selectedDisease && (
+                <Badge className={`${severityClass[selectedDisease.severity]} text-xs border`}>
+                  {selectedDisease.severity.toUpperCase()}
+                </Badge>
+              )}
+            </div>
+            {/* Filters */}
+            <div className="flex gap-2 flex-wrap mt-3">
+              <input
+                value={searchDisease}
+                onChange={e => setSearchDisease(e.target.value)}
+                placeholder="Search disease or ICD code..."
+                className="flex-1 min-w-40 px-3 py-1.5 bg-slate-800/60 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+              />
+              <select
+                value={filterCategory}
+                onChange={e => setFilterCategory(e.target.value)}
+                className="px-2 py-1.5 bg-slate-800/60 border border-slate-700 rounded-lg text-xs text-slate-300 focus:outline-none"
+              >
+                {categories.map(c => <option key={c}>{c}</option>)}
+              </select>
+              <select
+                value={filterSeverity}
+                onChange={e => setFilterSeverity(e.target.value)}
+                className="px-2 py-1.5 bg-slate-800/60 border border-slate-700 rounded-lg text-xs text-slate-300 focus:outline-none"
+              >
+                {severities.map(s => <option key={s} className="capitalize">{s}</option>)}
+              </select>
+            </div>
+          </CardHeader>
+          <CardContent className="max-h-64 overflow-y-auto space-y-1.5">
+            {filteredDiseases.map(disease => (
+              <button
+                key={disease.id}
+                onClick={() => setSelectedDisease(prev => prev?.id === disease.id ? null : disease)}
+                className={`w-full text-left p-3 rounded-lg border transition-all duration-200 hover:-translate-y-0.5 ${
+                  selectedDisease?.id === disease.id
+                    ? `${severityClass[disease.severity]} border-opacity-100 shadow-[0_0_15px_rgba(255,255,255,0.05)]`
+                    : 'bg-slate-800/30 border-slate-700/30 text-slate-300 hover:bg-slate-800/60 hover:border-slate-500 hover:shadow-lg'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium">{disease.name}</span>
+                  <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+                    <span className="text-xs text-slate-500 font-mono">{disease.icdCode}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${severityClass[disease.severity]}`}>
+                      {disease.severity.toUpperCase()}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-xs text-slate-500 mt-1 flex gap-3">
+                  <span>{disease.category}</span>
+                  <span>·</span>
+                  <span>👨‍⚕️ {disease.specialist}</span>
+                  <span>·</span>
+                  <span>⏱ ~{disease.avgResponseMin}min</span>
+                  {disease.requiresICU && <span className="text-red-400">· 🏥 ICU Required</span>}
+                </div>
+              </button>
+            ))}
+            {filteredDiseases.length === 0 && (
+              <div className="text-center text-slate-500 py-8 text-sm">No matching conditions found.</div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Dispatch Action */}
+      {(selectedNode || selectedDisease) && (
+        <Card className="glass border border-emerald-500/40 animate-slide-in">
+          <CardContent className="p-4">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="flex items-start gap-4">
+                <div className="text-2xl">🚨</div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-200 mb-1">Dispatch Summary</div>
+                  <div className="text-sm text-slate-400 space-y-0.5">
+                    <div>📍 <span className="text-slate-200">{selectedNode?.name ?? <span className="text-yellow-400">⚠ Select a location</span>}</span> — {selectedNode?.area}</div>
+                    <div>🩺 <span className="text-slate-200">{selectedDisease?.name ?? <span className="text-yellow-400">⚠ Select an emergency type</span>}</span></div>
+                    {selectedDisease && (
+                      <div className="flex gap-3 text-xs text-slate-500 mt-1">
+                        <span>Specialist: {selectedDisease.specialist}</span>
+                        <span>·</span>
+                        <span>Response: ~{selectedDisease.avgResponseMin} min</span>
+                        {selectedDisease.requiresICU && <span className="text-red-400">· ICU Required</span>}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={dispatchEmergency}
+                disabled={!selectedNode || !selectedDisease || isDispatching}
+                className={`px-6 py-3 rounded-xl font-bold text-sm transition-all duration-300 flex items-center gap-2 flex-shrink-0 ${
+                  selectedNode && selectedDisease && !isDispatching
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white shadow-[0_0_20px_rgba(16,185,129,0.4)] hover:shadow-[0_0_30px_rgba(16,185,129,0.6)] hover:-translate-y-1 active:translate-y-0'
+                    : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
+                }`}
+              >
+                {isDispatching ? (
+                  <><span className="animate-spin">⟳</span> Dispatching...</>
+                ) : (
+                  <><span>🚑</span> Dispatch Emergency</>
+                )}
+              </button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Map + Live Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <Card className="glass h-full">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2">
+                🗺 Live Emergency Map — Bengaluru
+                <span className="text-xs text-slate-500 font-normal ml-2">Click location pins to select</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-3">
+              <MapWithNoSSR
+                hospitals={INDIA_HOSPITALS}
+                ambulances={INDIA_AMBULANCES}
+                nodes={EMERGENCY_NODES}
+                selectedNode={selectedNode}
+                activeEmergencies={activeEmergencies}
+                onNodeClick={setSelectedNode}
+              />
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          {/* Live Queue */}
+          <Card className="glass-sm flex flex-col" style={{ maxHeight: 340 }}>
+            <CardHeader className="pb-2 flex-shrink-0">
+              <CardTitle className="text-sm">🔴 Live Dispatch Queue</CardTitle>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-y-auto space-y-2">
+              {[...activeEmergencies.map(e => ({
+                id: e.id, location: e.node.name, type: e.disease.name,
+                severity: e.disease.severity, ambulance: e.ambulance?.id ?? 'N/A',
+                hospital: e.hospital?.short ?? 'N/A', status: e.status, time: e.time,
+              })), ...EMERGENCY_ALERTS].slice(0, 8).map(em => (
+                <div key={em.id} className={`p-3 rounded-lg border text-xs ${severityClass[em.severity]}`}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-bold font-mono">{em.id}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      em.status === 'Waiting' ? 'bg-yellow-500/20 text-yellow-400' :
+                      em.status === 'En Route' || em.status === 'Ambulance Assigned' ? 'bg-blue-500/20 text-blue-400' :
+                      em.status === 'Completed' ? 'bg-emerald-500/20 text-emerald-400' :
+                      'bg-purple-500/20 text-purple-400'
+                    }`}>{em.status}</span>
+                  </div>
+                  <div className="truncate text-slate-300">{em.type}</div>
+                  <div className="text-slate-500 mt-1">📍 {em.location}</div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          {/* Dispatch Log */}
+          <Card className="glass-sm flex flex-col" style={{ maxHeight: 240 }}>
+            <CardHeader className="pb-2 flex-shrink-0">
+              <CardTitle className="text-sm font-mono text-emerald-400">▶ Algorithm Log</CardTitle>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-y-auto">
+              {dispatchLog.length === 0 ? (
+                <div className="text-xs text-slate-600 font-mono">Waiting for dispatch events...</div>
+              ) : (
+                dispatchLog.map((log, i) => (
+                  <div key={i} className="text-[10px] font-mono text-emerald-400/70 border-b border-slate-800 py-1 leading-relaxed">{log}</div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

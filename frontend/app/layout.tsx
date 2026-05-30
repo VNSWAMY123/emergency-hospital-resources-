@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Outfit } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "./components/Sidebar";
 import { DisasterModeToggle } from "./components/DisasterModeToggle";
 
-const inter = Inter({ subsets: ["latin"] });
+const outfit = Outfit({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Hospital Resource Optimization System",
-  description: "Intelligent Emergency Response & Hospital Resource Management",
+  title: "Emergency Response System — Bengaluru | India",
+  description: "Intelligent Emergency Response & Hospital Resource Optimization for Bengaluru, Karnataka using Advanced DAA Algorithms",
 };
 
 export default function RootLayout({
@@ -18,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className={inter.className}>
+      <body className={outfit.className}>
         <div className="flex h-screen overflow-hidden">
           {/* Sidebar */}
           <div className="hidden md:flex md:flex-shrink-0">
@@ -31,7 +31,7 @@ export default function RootLayout({
             <header className="glass-sm z-10 border-b border-slate-700/50 flex-shrink-0">
               <div className="px-6 flex items-center justify-between h-16">
                 <h2 className="text-lg font-medium text-slate-200">
-                  Operations Center
+                  🇮🇳 Bengaluru Emergency Operations Center
                 </h2>
                 <div className="flex items-center space-x-4">
                   <div className="flex items-center space-x-2 mr-4 text-sm text-green-400">
