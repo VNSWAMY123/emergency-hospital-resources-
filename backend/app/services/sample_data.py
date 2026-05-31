@@ -161,8 +161,9 @@ def generate_disaster_scenario(num_patients: int = 100) -> List[Dict]:
         lat_offset = random.uniform(-0.01, 0.01)
         lon_offset = random.uniform(-0.01, 0.01)
         
+        import uuid
         emergency = {
-            "patient_id": f"DISASTER-{1000 + i}",
+            "patient_id": f"DISASTER-{uuid.uuid4().hex[:8]}",
             "patient_name": random.choice(PATIENT_NAMES),
             "age": random.randint(5, 95),
             "emergency_type": random.choice(["trauma", "burn", "respiratory"]),  # Disaster-related

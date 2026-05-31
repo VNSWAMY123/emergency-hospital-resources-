@@ -193,17 +193,17 @@ class DisasterFlowOptimizer:
         max_flow = mf.ford_fulkerson(source, sink)
         
         # Collect distribution
-        distribution = {h['id']: 0 for h in hospitals}
+        distribution = {h['name']: 0 for h in hospitals}
         
         for j, hospital in enumerate(hospitals):
             hospital_node = num_patients + 1 + j
             # Count flow into hospital
             flow = 0
             for i in range(1, num_patients + 1):
-                for edge in mf.graph[i]:
-                    if edge[0] == hospital_node and edge[1] == 0:
-                        flow += 1
-            distribution[hospital['id']] = flow
+                # Initial capacity was 1. Residual 0 means 1 unit of flow used.
+                if mf.graph[i][hospital_node] == 0:
+                    flow += 1
+            distribution[hospital['name']] = flow
         
         return {
             'total_patients': num_patients,
@@ -213,6 +213,6 @@ class DisasterFlowOptimizer:
             'overflow_warnings': [
                 f"Hospital {h['name']} at capacity" 
                 for h in hospitals 
-                if distribution[h['id']] >= h.get('emergency_capacity', 50)
+                if distribution[h['name']] >= h.get('emergency_capacity', 50)
             ]
         }
