@@ -76,16 +76,47 @@ export default function IndiaEmergencyDashboard() {
     });
   }, []);
 
-  const findBestHospital = useCallback((disease: Disease) => {
+  const findBestHospital = useCallback((disease: Disease, node: Node) => {
     const candidates = INDIA_HOSPITALS
       .filter(h => disease.requiresICU ? h.icuAvail > 0 : h.generalAvail > 0)
       .filter(h => h.specialties.some(s => s.toLowerCase().includes(disease.specialist.toLowerCase().split(' ')[0])) || true);
     if (!candidates.length) return INDIA_HOSPITALS[0];
-    return candidates.reduce((best, h) => {
-      const bScore = (best.icuAvail * 3) + best.generalAvail + best.doctorsAvail;
-      const cScore = (h.icuAvail * 3) + h.generalAvail + h.doctorsAvail;
-      return cScore > bScore ? h : best;
-    });
+    
+    const getDistance = (p1: [number, number], p2: [number, number]) => Math.hypot(p1[0] - p2[0], p1[1] - p2[1]);
+
+    if (disease.severity === 'critical') {
+      return candidates.reduce((nearest, h) => {
+        const dNearest = getDistance(nearest.pos, node.pos);
+        const dCurr = getDistance(h.pos, node.pos);
+        return dCurr < dNearest ? h : nearest;
+      });
+    } else {
+      return candidates.reduce((best, h) => {
+        const dBest = getDistance(best.pos, node.pos);
+        const dCurr = getDistance(h.pos, node.pos);
+        
+        // Max distance across Bengaluru map is ~0.5 degrees
+        const maxDist = 0.5;
+        const bestDistScore = Math.max(0, 1 - (dBest / maxDist));
+        const currDistScore = Math.max(0, 1 - (dCurr / maxDist));
+
+        let resWeight = 0.5;
+        let distWeight = 0.5;
+        if (disease.severity === 'high') { resWeight = 0.7; distWeight = 0.3; }
+        else if (disease.severity === 'medium') { resWeight = 0.6; distWeight = 0.4; }
+
+        const maxIcu = Math.max(...candidates.map(c => c.icuAvail), 1);
+        const maxGen = Math.max(...candidates.map(c => c.generalAvail), 1);
+
+        const bRes = (best.icuAvail / maxIcu * 0.6) + (best.generalAvail / maxGen * 0.4);
+        const cRes = (h.icuAvail / maxIcu * 0.6) + (h.generalAvail / maxGen * 0.4);
+
+        const bScore = (bRes * resWeight) + (bestDistScore * distWeight);
+        const cScore = (cRes * resWeight) + (currDistScore * distWeight);
+
+        return cScore > bScore ? h : best;
+      });
+    }
   }, []);
 
   const dispatchEmergency = () => {
@@ -94,7 +125,7 @@ export default function IndiaEmergencyDashboard() {
 
     setTimeout(() => {
       const amb = findNearestAmbulance(selectedNode);
-      const hosp = findBestHospital(selectedDisease);
+      const hosp = findBestHospital(selectedDisease, selectedNode);
       const id = `EM-${counterRef.current++}`;
       const now = new Date().toLocaleTimeString('en-IN');
 

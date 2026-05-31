@@ -185,20 +185,21 @@ class EmergencyService:
             hospitals,
         )
         
-        # The doctor allocation algorithm already prefers the right specialty,
-        # but we now pass the *global* doctor list because we no longer need
-        # per‑hospital doctor counts here.
+        # Filter doctors and beds to ONLY those at the chosen hospital
+        hospital_doctors = [d for d in doctors if d.hospital_id == hospital_id]
+        hospital_beds = [b for b in beds if b.hospital_id == hospital_id]
+        
         doctor_id = HospitalResourceAllocation.allocate_doctor(
             emergency.severity,
             required_specialty,
             [{"id": d.id, "specialty": d.specialty, "current_patients": d.current_patients}
-             for d in doctors]
+             for d in hospital_doctors]
         )
         
         # Allocate bed
         bed_id = HospitalResourceAllocation.allocate_bed(
             "icu" if emergency.severity == "critical" else "general",
-            [{"id": b.id, "bed_type": b.bed_type} for b in beds]
+            [{"id": b.id, "bed_type": b.bed_type} for b in hospital_beds]
         )
         
         # Calculate route
