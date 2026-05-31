@@ -10,6 +10,13 @@ import {
   INDIA_HOSPITALS, INDIA_AMBULANCES, EMERGENCY_NODES, 
   DISEASES_AND_EMERGENCIES, SEVERITY_COLORS, CITY_CENTER, EMERGENCY_ALERTS 
 } from '../lib/indiaData';
+import {
+  triggerDisaster,
+  fetchEmergencies,
+  DisasterDistribution,
+  EmergencyRecord,
+} from '../lib/api';
+import { useEffect } from 'react';
 
 const MapWithNoSSR = dynamic(() => import('../components/IndiaMap'), { ssr: false });
 
@@ -42,6 +49,11 @@ export default function IndiaEmergencyDashboard() {
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterSeverity, setFilterSeverity] = useState('All');
   const [isDispatching, setIsDispatching] = useState(false);
+  // disaster‑scenario UI state
+  const [isDisasterLoading, setDisasterLoading] = useState(false);
+  const [disasterResult, setDisasterResult] = useState<DisasterDistribution | null>(null);
+  const [emergencyList, setEmergencyList] = useState<EmergencyRecord[]>([]);
+  const [isEmergenciesLoading, setEmergenciesLoading] = useState(false);
   const counterRef = useRef(2050);
 
   const categories = ['All', ...Array.from(new Set(DISEASES_AND_EMERGENCIES.map(d => d.category)))];
@@ -107,10 +119,51 @@ export default function IndiaEmergencyDashboard() {
         duration: 5000,
       });
 
-      setSelectedNode(null);
       setSelectedDisease(null);
       setIsDispatching(false);
     }, 1200);
+  };
+
+  // -------------------------------------------------------------------------
+  // Load the list of generated emergencies after a disaster is triggered.
+  // -------------------------------------------------------------------------
+  const loadEmergencies = async () => {
+    try {
+      setEmergenciesLoading(true);
+      const data = await fetchEmergencies(0, 200);
+      setEmergencyList(data);
+    } catch (e: any) {
+      toast.error('Failed to load emergencies', {
+        description: e.message ?? 'Unknown error',
+        duration: 5000,
+      });
+    } finally {
+      setEmergenciesLoading(false);
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Activate disaster – call backend, show distribution, then pull emergencies.
+  // -------------------------------------------------------------------------
+  const handleDisaster = async () => {
+    try {
+      setDisasterLoading(true);
+      const dist = await triggerDisaster(100);
+      setDisasterResult(dist);
+      toast.success('Disaster scenario created', {
+        description: `Allocated patients to ${Object.keys(dist.hospital_allocations).length} hospitals`,
+        duration: 5000,
+      });
+      // after the distribution is shown, fetch the concrete emergencies
+      await loadEmergencies();
+    } catch (e: any) {
+      toast.error('Disaster trigger failed', {
+        description: e.message ?? 'Unknown error',
+        duration: 5000,
+      });
+    } finally {
+      setDisasterLoading(false);
+    }
   };
 
   return (
@@ -130,6 +183,49 @@ export default function IndiaEmergencyDashboard() {
           <p className="text-slate-400 mt-1 text-sm">
             108 BEMS & Private Network · Bruhat Bengaluru Mahanagara Palike (BBMP)
           </p>
+        </div>
+        {/* ----- Disaster Scenario Button ----- */}
+        <div className="flex flex-col items-end">
+          <button
+            onClick={handleDisaster}
+            disabled={isDisasterLoading}
+            className={`px-4 py-2 rounded-lg font-semibold transition-colors duration-200 ${
+              isDisasterLoading
+                ? 'bg-gray-600 text-gray-300 cursor-not-allowed'
+                : 'bg-red-600 hover:bg-red-500 text-white shadow-md hover:shadow-lg'
+            }`}
+          >
+            {isDisasterLoading ? 'Activating…' : 'Activate Disaster Scenario (100)'}
+          </button>
+          
+          {/* ----- Distribution summary (shown after disaster) ----- */}
+          {disasterResult && (
+            <div className="mt-4 w-full max-w-sm glass-sm p-4 rounded-lg border border-emerald-500/30">
+              <h3 className="text-sm font-medium text-emerald-300 mb-2">
+                Allocation Summary
+              </h3>
+              <ul className="list-disc list-inside space-y-1 text-sm text-slate-200 max-h-40 overflow-y-auto">
+                {Object.entries(disasterResult.hospital_allocations).map(
+                  ([hospital, count]) => (
+                    <li key={hospital}>
+                      <span className="font-medium">{hospital}</span>: {count}{' '}
+                      patient{count !== 1 ? 's' : ''}
+                    </li>
+                  )
+                )}
+              </ul>
+              {disasterResult.overflow_warnings && disasterResult.overflow_warnings.length > 0 && (
+                <div className="mt-2 text-xs text-red-400 max-h-24 overflow-y-auto">
+                  <strong>Warnings:</strong>
+                  <ul className="list-disc list-inside ml-2">
+                    {disasterResult.overflow_warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-3 text-sm">
           <div className="flex items-center gap-1.5 text-green-400">
@@ -358,6 +454,55 @@ export default function IndiaEmergencyDashboard() {
           </Card>
         </div>
       </div>
+
+      {/* -------------------------------------------------------------
+            Emergency List – shows the 100+ generated records
+        ------------------------------------------------------------- */}
+      {isEmergenciesLoading && (
+        <div className="text-sm text-slate-400 animate-pulse mt-6">
+          Loading emergencies…
+        </div>
+      )}
+
+      {!isEmergenciesLoading && emergencyList.length > 0 && (
+        <div className="mt-6">
+          <Card className="glass-sm">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">
+                📋 Generated Emergencies (showing {emergencyList.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full table-auto text-sm text-slate-200">
+                <thead className="bg-slate-800/60">
+                  <tr>
+                    <th className="px-2 py-1 text-left">#</th>
+                    <th className="px-2 py-1 text-left">Patient</th>
+                    <th className="px-2 py-1 text-left">Severity</th>
+                    <th className="px-2 py-1 text-left">Type</th>
+                    <th className="px-2 py-1 text-left">Address</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {emergencyList.map((e) => (
+                    <tr key={e.id} className="border-b border-slate-800/30">
+                      <td className="px-2 py-1">{e.id}</td>
+                      <td className="px-2 py-1">{e.patient_name}</td>
+                      <td className="px-2 py-1">
+                        <span className={severityClass[e.severity]}>
+                          {e.severity}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1">{e.emergency_type}</td>
+                      <td className="px-2 py-1">{e.address}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </motion.div>
   );
 }

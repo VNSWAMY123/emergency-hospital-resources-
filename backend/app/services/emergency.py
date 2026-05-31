@@ -59,25 +59,61 @@ class EmergencyService:
         result = await self.db.execute(query)
         return result.scalars().all()
 
-    async def get_available_hospitals(self, severity: str = None) -> List[Hospital]:
-        """Get hospitals with available resources"""
+    async def get_available_hospitals(self, incident_lat: float, incident_lon: float) -> List[Dict]:
+        """Return enriched hospital dicts required by the new allocation algorithm.
+        
+        Each dict contains:
+            - id, name, lat, lon
+            - available_icu_beds / available_general_beds (real‑time)
+            - doctors_by_specialty : { specialty → count }
+        """
+        # ---- fetch hospitals ----
         query = select(Hospital)
         result = await self.db.execute(query)
         hospitals = result.scalars().all()
-        
-        # Filter by available resources
-        available = []
-        for hospital in hospitals:
-            query = select(Bed).filter(
-                and_(Bed.hospital_id == hospital.id, Bed.is_available == True)
+
+        enriched = []
+        for h in hospitals:
+            # ---- available beds per type ----
+            icu_q = select(Bed).filter(
+                Bed.hospital_id == h.id,
+                Bed.is_available == True,
+                Bed.bed_type == "icu",
             )
-            result = await self.db.execute(query)
-            beds = result.scalars().all()
-            
-            if beds:
-                available.append(hospital)
-        
-        return available
+            gen_q = select(Bed).filter(
+                Bed.hospital_id == h.id,
+                Bed.is_available == True,
+                Bed.bed_type == "general",
+            )
+            icu_res = await self.db.execute(icu_q)
+            gen_res = await self.db.execute(gen_q)
+            icu_available = len(icu_res.scalars().all())
+            gen_available = len(gen_res.scalars().all())
+
+            # ---- doctors per specialty ----
+            doc_q = select(Doctor).filter(
+                Doctor.hospital_id == h.id,
+                Doctor.is_available == True,
+            )
+            doc_res = await self.db.execute(doc_q)
+            doctors = doc_res.scalars().all()
+            doctors_by_specialty: Dict[str, int] = {}
+            for d in doctors:
+                doctors_by_specialty[d.specialty] = doctors_by_specialty.get(d.specialty, 0) + 1
+
+            enriched.append(
+                {
+                    "id": h.id,
+                    "name": h.name,
+                    "lat": h.latitude,
+                    "lon": h.longitude,
+                    "available_icu_beds": icu_available,
+                    "available_general_beds": gen_available,
+                    "doctors_by_specialty": doctors_by_specialty,
+                }
+            )
+
+        return enriched
 
     async def get_available_doctors(self, specialty: str = None) -> List[Doctor]:
         """Get available doctors"""
@@ -109,10 +145,13 @@ class EmergencyService:
         
         Returns resource allocation results
         """
+        # ---- Pull enriched data for the allocation engine ----
         ambulances = await self.get_available_ambulances()
-        hospitals = await self.get_available_hospitals(emergency.severity)
-        doctors = await self.get_available_doctors()
-        beds = await self.get_available_beds()
+        doctors = await self.get_available_doctors()          # list of Doctor objects
+        beds = await self.get_available_beds()                # list of Bed objects (any type)
+        hospitals = await self.get_available_hospitals(
+            emergency.incident_latitude, emergency.incident_longitude
+        )
         
         if not ambulances or not hospitals or not doctors or not beds:
             return {"status": "failed", "reason": "Insufficient resources"}
@@ -126,17 +165,7 @@ class EmergencyService:
             emergency.incident_longitude
         )
         
-        # Allocate hospital
-        hospital_id = HospitalResourceAllocation.allocate_hospital(
-            emergency.id,
-            emergency.severity,
-            [{"id": h.id, "name": h.name, 
-              "available_icu_beds": h.total_icu_beds,
-              "available_general_beds": h.total_general_beds,
-              "available_doctors": len(doctors)} for h in hospitals]
-        )
-        
-        # Get specialty for emergency type
+        # ----- Determine required doctor specialty for this emergency -----
         specialty_map = {
             "cardiac": "cardiology",
             "stroke": "neurology",
@@ -144,12 +173,24 @@ class EmergencyService:
             "respiratory": "general",
             "burn": "trauma",
         }
-        specialty = specialty_map.get(emergency.emergency_type, "general")
+        required_specialty = specialty_map.get(emergency.emergency_type, "general")
+
+        # Allocate hospital
+        hospital_id = HospitalResourceAllocation.allocate_hospital(
+            emergency.id,
+            emergency.severity,
+            emergency.incident_latitude,
+            emergency.incident_longitude,
+            required_specialty,
+            hospitals,
+        )
         
-        # Allocate doctor
+        # The doctor allocation algorithm already prefers the right specialty,
+        # but we now pass the *global* doctor list because we no longer need
+        # per‑hospital doctor counts here.
         doctor_id = HospitalResourceAllocation.allocate_doctor(
             emergency.severity,
-            specialty,
+            required_specialty,
             [{"id": d.id, "specialty": d.specialty, "current_patients": d.current_patients}
              for d in doctors]
         )
@@ -162,18 +203,18 @@ class EmergencyService:
         
         # Calculate route
         ambulance = next((a for a in ambulances if a.id == ambulance_id), None)
-        hospital = next((h for h in hospitals if h.id == hospital_id), None)
+        hospital = next((h for h in hospitals if h["id"] == hospital_id), None)
         
         distance = 0.0
         duration = 0
         if ambulance and hospital:
             optimizer = RouteOptimizer([
                 Node(1, ambulance.current_latitude, ambulance.current_longitude),
-                Node(2, hospital.latitude, hospital.longitude)
+                Node(2, hospital["lat"], hospital["lon"])
             ])
             route = optimizer.find_optimal_route(
                 ambulance.current_latitude, ambulance.current_longitude,
-                hospital.latitude, hospital.longitude
+                hospital["lat"], hospital["lon"]
             )
             distance = route["distance"]
             duration = route["duration"]

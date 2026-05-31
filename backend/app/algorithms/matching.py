@@ -85,49 +85,89 @@ class HospitalResourceAllocation:
         return nearest['id']
 
     @staticmethod
-    def allocate_hospital(emergency_id: int, severity: str,
-                         hospitals: List[Dict]) -> Optional[int]:
+    def allocate_hospital(
+        emergency_id: int,
+        severity: str,
+        incident_lat: float,
+        incident_lon: float,
+        required_specialty: str,
+        hospitals: List[Dict],
+    ) -> Optional[int]:
         """
-        Allocate hospital based on severity and availability
-        
+        Allocate a *nearest appropriate* hospital.
+
         Args:
-            emergency_id: Emergency ID
+            emergency_id: Emergency ID (unused – kept for signature compatibility)
             severity: Severity level (critical, high, medium, low)
-            hospitals: List of hospital dicts
-            
+            incident_lat / incident_lon: Location of the incident
+            required_specialty: Doctor specialty needed for this emergency
+            hospitals: List of dicts, each containing:
+                - id, lat, lon
+                - available_icu_beds, available_general_beds
+                - doctors_by_specialty (Dict[str, int])
+
         Returns:
             Hospital ID or None
         """
         if not hospitals:
             return None
-        
-        severity_scores = {
-            'critical': 5,
-            'high': 4,
-            'medium': 3,
-            'low': 2
-        }
-        
-        # Filter hospitals with available resources
-        suitable_hospitals = [
-            h for h in hospitals
-            if h['available_icu_beds'] > 0 or h['available_general_beds'] > 0
-        ]
-        
-        if not suitable_hospitals:
-            return hospitals[0]['id']  # Return any hospital if no suitable one
-        
-        # Prioritize by resource availability
-        def priority_score(hospital):
-            score = 0
-            if severity_scores.get(severity, 1) >= 4:  # Critical/High
-                score = hospital['available_icu_beds'] * 10 + hospital['available_doctors']
-            else:
-                score = hospital['available_general_beds'] + hospital['available_doctors'] * 2
-            return score
-        
-        best_hospital = max(suitable_hospitals, key=priority_score)
-        return best_hospital['id']
+
+        # ---------- helpers ----------
+        def euclidean_dist(h: Dict) -> float:
+            return ((h["lat"] - incident_lat) ** 2 + (h["lon"] - incident_lon) ** 2) ** 0.5
+
+        # ---------- 1️⃣  critical / high ----------
+        if severity in {"critical", "high"}:
+            # Strict requirement: ICU bed + doctor of required specialty
+            viable = [
+                h
+                for h in hospitals
+                if h["available_icu_beds"] >= 1
+                and h["doctors_by_specialty"].get(required_specialty, 0) >= 1
+            ]
+            if viable:
+                return min(viable, key=euclidean_dist)["id"]
+
+            # Relax doctor requirement (still need ICU bed)
+            viable = [h for h in hospitals if h["available_icu_beds"] >= 1]
+            if viable:
+                return min(viable, key=euclidean_dist)["id"]
+
+            # If still none, fall back to generic scoring (below)
+
+        # ---------- 2️⃣  generic scoring ----------
+        # Normalise values for a balanced blend
+        max_dist = max(euclidean_dist(h) for h in hospitals) or 1.0
+        max_icu = max(h["available_icu_beds"] for h in hospitals) or 1
+        max_gen = max(h["available_general_beds"] for h in hospitals) or 1
+        max_docs = max(
+            sum(h["doctors_by_specialty"].values()) for h in hospitals
+        ) or 1
+
+        def blended_score(h: Dict) -> float:
+            # distance component – closer = higher score
+            dist_score = 1 - (euclidean_dist(h) / max_dist)  # 0‑1
+
+            # bed component – weight ICU higher for higher severity
+            if severity == "medium":
+                bed_score = (
+                    0.6 * (h["available_general_beds"] / max_gen)
+                    + 0.4 * (h["available_icu_beds"] / max_icu)
+                )
+            else:  # low severity
+                bed_score = (
+                    0.8 * (h["available_general_beds"] / max_gen)
+                    + 0.2 * (h["available_icu_beds"] / max_icu)
+                )
+
+            # doctors component – total available doctors (any specialty)
+            doc_score = sum(h["doctors_by_specialty"].values()) / max_docs
+
+            # final weighted blend – distance dominates but resources matter
+            return 0.5 * dist_score + 0.35 * bed_score + 0.15 * doc_score
+
+        best = max(hospitals, key=blended_score)
+        return best["id"]
 
     @staticmethod
     def allocate_doctor(patient_severity: str, specialty: str,
