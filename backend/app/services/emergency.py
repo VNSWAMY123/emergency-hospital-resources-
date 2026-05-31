@@ -231,6 +231,7 @@ class EmergencyService:
         emergency.ambulance_assigned_at = datetime.now()
         
         await self.db.commit()
+        await self.db.refresh(emergency)
         
         return {
             "status": "success",
