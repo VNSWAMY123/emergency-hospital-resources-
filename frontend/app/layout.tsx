@@ -3,7 +3,7 @@ import { Outfit } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "./components/Sidebar";
 import { DisasterModeToggle } from "./components/DisasterModeToggle";
-
+import { Toaster } from "sonner";
 const outfit = Outfit({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
@@ -19,6 +19,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={outfit.className}>
+        <Toaster richColors position="top-right" theme="dark" />
         <div className="flex h-screen overflow-hidden">
           {/* Sidebar */}
           <div className="hidden md:flex md:flex-shrink-0">

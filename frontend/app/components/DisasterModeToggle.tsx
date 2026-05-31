@@ -5,6 +5,7 @@ import { Button } from './ui/Button';
 import { useAppStore } from '../lib/useAppStore';
 import { AlertTriangle } from 'lucide-react';
 import axios from 'axios';
+import { toast } from 'sonner';
 
 export function DisasterModeToggle() {
   const { disasterMode, setDisasterMode } = useAppStore();
@@ -17,9 +18,11 @@ export function DisasterModeToggle() {
         // Activate disaster mode
         await axios.post('http://localhost:8000/api/v1/dashboard/disaster-scenario');
         setDisasterMode(true);
+        toast.error("DISASTER MODE ACTIVATED", { description: "Mass casualty simulation initialized across Bengaluru network.", duration: 10000 });
       } else {
         // Deactivate (mock for now, or real endpoint if exists)
         setDisasterMode(false);
+        toast.success("Disaster mode deactivated.", { description: "Systems returning to normal operations." });
       }
     } catch (error) {
       console.error('Failed to toggle disaster mode:', error);

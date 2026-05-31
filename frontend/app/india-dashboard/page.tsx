@@ -2,6 +2,8 @@
 
 import React, { useState, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { motion } from 'framer-motion';
+import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { 
@@ -100,6 +102,11 @@ export default function IndiaEmergencyDashboard() {
         ...prev.slice(0, 19),
       ]);
 
+      toast.success(`Emergency Dispatched: ${id}`, { 
+        description: `${selectedDisease.name} at ${selectedNode.name}. ${amb ? 'Ambulance ' + amb.id + ' assigned.' : 'Pending ambulance.'}`,
+        duration: 5000,
+      });
+
       setSelectedNode(null);
       setSelectedDisease(null);
       setIsDispatching(false);
@@ -107,7 +114,12 @@ export default function IndiaEmergencyDashboard() {
   };
 
   return (
-    <div className="space-y-6">
+    <motion.div 
+      initial={{ opacity: 0, y: 20 }} 
+      animate={{ opacity: 1, y: 0 }} 
+      transition={{ duration: 0.5 }} 
+      className="space-y-6"
+    >
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -346,6 +358,6 @@ export default function IndiaEmergencyDashboard() {
           </Card>
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }
