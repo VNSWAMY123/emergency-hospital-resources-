@@ -71,7 +71,7 @@ class HospitalUpdate(BaseModel):
 class HospitalResponse(HospitalBase):
     id: int
     created_at: datetime
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -101,7 +101,7 @@ class AmbulanceResponse(AmbulanceBase):
     paramedics_available: int
     equipment: dict
     created_at: datetime
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -142,7 +142,7 @@ class EmergencyResponse(EmergencyBase):
     route_distance: Optional[float] = None
     route_duration: Optional[int] = None
     created_at: datetime
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -172,7 +172,7 @@ class DoctorResponse(DoctorBase):
     is_available: bool
     current_patients: int
     created_at: datetime
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -194,7 +194,7 @@ class BedResponse(BedBase):
     is_available: bool
     patient_id: Optional[str] = None
     created_at: datetime
-    updated_at: datetime
+    updated_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
