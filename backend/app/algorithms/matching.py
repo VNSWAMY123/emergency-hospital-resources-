@@ -116,26 +116,28 @@ class HospitalResourceAllocation:
         def euclidean_dist(h: Dict) -> float:
             return ((h["lat"] - incident_lat) ** 2 + (h["lon"] - incident_lon) ** 2) ** 0.5
 
-        # ---------- 1️⃣  critical / high ----------
-        if severity in {"critical", "high"}:
-            # Strict requirement: ICU bed + doctor of required specialty
-            viable = [
-                h
-                for h in hospitals
+        # ---------- 1️⃣  critical ----------
+        if severity == "critical":
+            # Strict requirement: at least one bed (prefer ICU) + doctor of required specialty
+            viable_icu = [
+                h for h in hospitals
                 if h["available_icu_beds"] >= 1
                 and h["doctors_by_specialty"].get(required_specialty, 0) >= 1
             ]
-            if viable:
-                return min(viable, key=euclidean_dist)["id"]
+            if viable_icu:
+                return min(viable_icu, key=euclidean_dist)["id"]
 
-            # Relax doctor requirement (still need ICU bed)
-            viable = [h for h in hospitals if h["available_icu_beds"] >= 1]
-            if viable:
-                return min(viable, key=euclidean_dist)["id"]
+            viable_gen = [
+                h for h in hospitals
+                if (h["available_icu_beds"] >= 1 or h["available_general_beds"] >= 1)
+                and h["doctors_by_specialty"].get(required_specialty, 0) >= 1
+            ]
+            if viable_gen:
+                return min(viable_gen, key=euclidean_dist)["id"]
 
             # If still none, fall back to generic scoring (below)
 
-        # ---------- 2️⃣  generic scoring ----------
+        # ---------- 2️⃣  generic scoring (high, medium, low) ----------
         # Normalise values for a balanced blend
         max_dist = max(euclidean_dist(h) for h in hospitals) or 1.0
         max_icu = max(h["available_icu_beds"] for h in hospitals) or 1
@@ -149,22 +151,32 @@ class HospitalResourceAllocation:
             dist_score = 1 - (euclidean_dist(h) / max_dist)  # 0‑1
 
             # bed component – weight ICU higher for higher severity
-            if severity == "medium":
+            if severity == "high":
+                bed_score = (
+                    0.2 * (h["available_general_beds"] / max_gen)
+                    + 0.8 * (h["available_icu_beds"] / max_icu)
+                )
+            elif severity == "medium":
                 bed_score = (
                     0.6 * (h["available_general_beds"] / max_gen)
                     + 0.4 * (h["available_icu_beds"] / max_icu)
                 )
             else:  # low severity
                 bed_score = (
-                    0.8 * (h["available_general_beds"] / max_gen)
-                    + 0.2 * (h["available_icu_beds"] / max_icu)
+                    0.9 * (h["available_general_beds"] / max_gen)
+                    + 0.1 * (h["available_icu_beds"] / max_icu)
                 )
 
             # doctors component – total available doctors (any specialty)
             doc_score = sum(h["doctors_by_specialty"].values()) / max_docs
 
-            # final weighted blend – distance dominates but resources matter
-            return 0.5 * dist_score + 0.35 * bed_score + 0.15 * doc_score
+            # final weighted blend – distance vs resources
+            if severity == "high":
+                return 0.3 * dist_score + 0.5 * bed_score + 0.2 * doc_score
+            elif severity == "medium":
+                return 0.4 * dist_score + 0.4 * bed_score + 0.2 * doc_score
+            else: # low
+                return 0.5 * dist_score + 0.35 * bed_score + 0.15 * doc_score
 
         best = max(hospitals, key=blended_score)
         return best["id"]
