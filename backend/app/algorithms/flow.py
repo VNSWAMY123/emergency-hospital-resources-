@@ -151,59 +151,66 @@ class DisasterFlowOptimizer:
     """Optimize patient distribution during disaster scenarios"""
 
     @staticmethod
-    def distribute_patients(num_patients: int, hospitals: List[Dict]) -> Dict:
+    def distribute_patients(patients: List[Dict], hospitals: List[Dict]) -> Dict:
         """
-        Distribute patients optimally among hospitals during disaster
+        Distribute patients optimally among hospitals during disaster using Min-Cost Max-Flow
+        Cost is proportional to distance.
         
         Args:
-            num_patients: Number of patients
-            hospitals: List of hospital dicts with capacity info
+            patients: List of patient dicts with lat/lon
+            hospitals: List of hospital dicts with capacity and lat/lon info
             
         Returns:
             Distribution plan
         """
-        # Create flow network
-        # Source -> Patients -> Hospitals -> Sink
+        import math
+        
+        num_patients = len(patients)
         n_hospitals = len(hospitals)
         
         # Nodes: 0=source, 1..num_patients=patients, 
         #        num_patients+1..num_patients+n_hospitals=hospitals,
         #        num_patients+n_hospitals+1=sink
         
-        mf = MaximumFlow(num_patients + n_hospitals + 2)
+        mf = MinCostMaxFlow(num_patients + n_hospitals + 2)
         source = 0
         sink = num_patients + n_hospitals + 1
         
-        # Source to patients (each patient is 1 unit)
+        # Source to patients (each patient is 1 unit, 0 cost)
         for i in range(1, num_patients + 1):
-            mf.add_edge(source, i, 1)
+            mf.add_edge(source, i, 1, 0)
         
-        # Patients to hospitals (all can go anywhere)
-        for i in range(1, num_patients + 1):
+        # Patients to hospitals
+        # Cost is Euclidean distance scaled
+        for i, patient in enumerate(patients):
             for j, hospital in enumerate(hospitals):
                 hospital_node = num_patients + 1 + j
-                mf.add_edge(i, hospital_node, 1)
+                dist = math.hypot(
+                    patient['incident_latitude'] - hospital['lat'],
+                    patient['incident_longitude'] - hospital['lon']
+                )
+                cost = int(dist * 10000)
+                mf.add_edge(i + 1, hospital_node, 1, cost)
         
-        # Hospitals to sink (limited by capacity)
+        # Hospitals to sink (limited by capacity, 0 cost)
         for j, hospital in enumerate(hospitals):
             hospital_node = num_patients + 1 + j
             capacity = hospital.get('emergency_capacity', 50)
-            mf.add_edge(hospital_node, sink, capacity)
+            mf.add_edge(hospital_node, sink, capacity, 0)
         
-        max_flow = mf.ford_fulkerson(source, sink)
+        max_flow, total_cost = mf.min_cost_max_flow(source, sink, num_patients)
         
-        # Collect distribution
+        # Collect distribution by looking at residual capacities
         distribution = {h['name']: 0 for h in hospitals}
         
-        for j, hospital in enumerate(hospitals):
-            hospital_node = num_patients + 1 + j
-            # Count flow into hospital
-            flow = 0
-            for i in range(1, num_patients + 1):
-                # Initial capacity was 1. Residual 0 means 1 unit of flow used.
-                if mf.graph[i][hospital_node] == 0:
-                    flow += 1
-            distribution[hospital['name']] = flow
+        for i in range(1, num_patients + 1):
+            for edge in mf.graph[i]:
+                v, cap, cost, rev_idx = edge
+                # edges to hospital nodes are > num_patients and <= num_patients + n_hospitals
+                if num_patients < v <= num_patients + n_hospitals:
+                    if cap == 0:  # Initial capacity was 1, so 0 means flow was routed
+                        hospital_idx = v - num_patients - 1
+                        distribution[hospitals[hospital_idx]['name']] += 1
         
         return {
             'total_patients': num_patients,

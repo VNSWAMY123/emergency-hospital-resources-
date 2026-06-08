@@ -140,13 +140,15 @@ async def trigger_disaster_scenario(
         {
             "id": h.id,
             "name": h.name,
-            "emergency_capacity": h.emergency_capacity
+            "emergency_capacity": h.emergency_capacity,
+            "lat": h.latitude,
+            "lon": h.longitude
         }
         for h in hospitals
     ]
     
-    # Use max-flow to distribute patients
-    distribution = DisasterFlowOptimizer.distribute_patients(num_patients, hospital_data)
+    # Use min-cost max-flow to distribute patients optimally
+    distribution = DisasterFlowOptimizer.distribute_patients(disaster_patients, hospital_data)
     
     # Store patients in database
     for patient_data in disaster_patients:

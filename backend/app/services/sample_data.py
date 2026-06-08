@@ -7,59 +7,59 @@ from typing import List, Dict
 # Hospital data
 HOSPITALS = [
     {
-        "name": "City Central Hospital",
-        "address": "123 Main St, Downtown",
-        "latitude": 40.7128,
-        "longitude": -74.0060,
-        "total_icu_beds": 25,
-        "total_general_beds": 150,
-        "available_ventilators": 15,
-        "phone": "+1-555-0101",
-        "emergency_capacity": 100,
-    },
-    {
-        "name": "Metropolitan Medical Center",
-        "address": "456 Oak Ave, Midtown",
-        "latitude": 40.7589,
-        "longitude": -73.9851,
-        "total_icu_beds": 20,
-        "total_general_beds": 120,
-        "available_ventilators": 12,
-        "phone": "+1-555-0102",
-        "emergency_capacity": 80,
-    },
-    {
-        "name": "Harbor View Health System",
-        "address": "789 Waterfront Rd, Harbor",
-        "latitude": 40.6892,
-        "longitude": -74.0445,
-        "total_icu_beds": 30,
-        "total_general_beds": 180,
-        "available_ventilators": 18,
-        "phone": "+1-555-0103",
+        "name": "Manipal Hospital, Whitefield",
+        "address": "Whitefield, Bengaluru",
+        "latitude": 12.9698,
+        "longitude": 77.7500,
+        "total_icu_beds": 45,
+        "total_general_beds": 200,
+        "available_ventilators": 30,
+        "phone": "+91-80-555001",
         "emergency_capacity": 120,
     },
     {
-        "name": "Westside Emergency Hospital",
-        "address": "321 West Blvd, West District",
-        "latitude": 40.7505,
-        "longitude": -74.0121,
-        "total_icu_beds": 15,
-        "total_general_beds": 100,
-        "available_ventilators": 8,
-        "phone": "+1-555-0104",
-        "emergency_capacity": 60,
+        "name": "Nimhans (NIMHANS)",
+        "address": "Hosur Road, Bengaluru",
+        "latitude": 12.9399,
+        "longitude": 77.5961,
+        "total_icu_beds": 30,
+        "total_general_beds": 150,
+        "available_ventilators": 20,
+        "phone": "+91-80-555002",
+        "emergency_capacity": 80,
     },
     {
-        "name": "Northeast Trauma Center",
-        "address": "555 North St, North End",
-        "latitude": 40.8088,
-        "longitude": -73.9678,
-        "total_icu_beds": 35,
-        "total_general_beds": 200,
-        "available_ventilators": 20,
-        "phone": "+1-555-0105",
+        "name": "Victoria Hospital (BMC)",
+        "address": "K R Market, Bengaluru",
+        "latitude": 12.9634,
+        "longitude": 77.5702,
+        "total_icu_beds": 60,
+        "total_general_beds": 400,
+        "available_ventilators": 40,
+        "phone": "+91-80-555003",
         "emergency_capacity": 150,
+    },
+    {
+        "name": "Fortis Hospital, Cunningham Rd",
+        "address": "Cunningham Rd, Bengaluru",
+        "latitude": 12.9884,
+        "longitude": 77.5961,
+        "total_icu_beds": 50,
+        "total_general_beds": 180,
+        "available_ventilators": 35,
+        "phone": "+91-80-555004",
+        "emergency_capacity": 100,
+    },
+    {
+        "name": "Narayana Health City, Bommasandra",
+        "address": "Bommasandra, Bengaluru",
+        "latitude": 12.8300,
+        "longitude": 77.6744,
+        "total_icu_beds": 80,
+        "total_general_beds": 500,
+        "available_ventilators": 60,
+        "phone": "+91-80-555005",
+        "emergency_capacity": 200,
     },
 ]
 
@@ -150,9 +150,9 @@ def generate_emergency_data(num_patients: int = 50) -> List[Dict]:
 
 def generate_disaster_scenario(num_patients: int = 100) -> List[Dict]:
     """Generate mass casualty disaster scenario"""
-    # Cluster patients around disaster location
-    disaster_lat = random.uniform(40.7000, 40.8000)
-    disaster_lon = random.uniform(-74.0500, -73.9500)
+    # Cluster patients around M. Chinnaswamy Stadium, Bengaluru
+    disaster_lat = 12.9788
+    disaster_lon = 77.5996
     
     emergencies = []
     
@@ -171,7 +171,7 @@ def generate_disaster_scenario(num_patients: int = 100) -> List[Dict]:
             "status": "waiting",
             "incident_latitude": disaster_lat + lat_offset,
             "incident_longitude": disaster_lon + lon_offset,
-            "address": "Disaster Location",
+            "address": "M. Chinnaswamy Stadium, Bengaluru",
             "medical_history": random.choice(["Diabetic", "Hypertension", "Asthma", "None", "Heart Disease"]),
             "allergies": random.choice(["Penicillin", "Aspirin", "Latex", "None", "Peanuts"]),
             "current_medications": random.choice(["Aspirin", "Metformin", "Lisinopril", "None", "Metoprolol"]),
