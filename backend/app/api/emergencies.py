@@ -8,6 +8,7 @@ from app.database.connection import get_db
 from app.schemas import EmergencyCreate, EmergencyResponse, EmergencyUpdate
 from app.models import Emergency
 from app.services.emergency import EmergencyService
+from app.api.dashboard import get_last_disaster_emergencies
 
 router = APIRouter()
 
@@ -65,10 +66,22 @@ async def list_emergencies(
 ):
     """List all emergencies"""
     from sqlalchemy import select
+
+    if db is None:
+        demo_emergencies = get_last_disaster_emergencies()
+        if demo_emergencies:
+            return demo_emergencies[skip:skip + limit]
+        return []
     
-    query = select(Emergency).offset(skip).limit(limit)
-    result = await db.execute(query)
-    return result.scalars().all()
+    try:
+        query = select(Emergency).offset(skip).limit(limit)
+        result = await db.execute(query)
+        return result.scalars().all()
+    except Exception:
+        demo_emergencies = get_last_disaster_emergencies()
+        if demo_emergencies:
+            return demo_emergencies[skip:skip + limit]
+        return []
 
 
 @router.get("/queue", response_model=List[EmergencyResponse])

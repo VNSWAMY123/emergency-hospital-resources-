@@ -48,5 +48,9 @@ async def init_db():
 
 async def get_db():
     """Get database session"""
+    if AsyncSessionLocal is None:
+        yield None
+        return
+
     async with AsyncSessionLocal() as session:
         yield session

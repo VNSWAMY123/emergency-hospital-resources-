@@ -153,73 +153,112 @@ class DisasterFlowOptimizer:
     @staticmethod
     def distribute_patients(patients: List[Dict], hospitals: List[Dict]) -> Dict:
         """
-        Distribute patients optimally among hospitals during disaster using Min-Cost Max-Flow
-        Cost is proportional to distance.
-        
-        Args:
-            patients: List of patient dicts with lat/lon
-            hospitals: List of hospital dicts with capacity and lat/lon info
-            
-        Returns:
-            Distribution plan
+        Distribute patients using severity-aware hospital scoring.
+
+        - Critical patients are routed to the nearest viable hospital.
+        - Low-severity patients are routed toward the best-equipped hospital.
+
+        The returned structure matches the existing frontend contract.
         """
         import math
-        
-        num_patients = len(patients)
-        n_hospitals = len(hospitals)
-        
-        # Nodes: 0=source, 1..num_patients=patients, 
-        #        num_patients+1..num_patients+n_hospitals=hospitals,
-        #        num_patients+n_hospitals+1=sink
-        
-        mf = MinCostMaxFlow(num_patients + n_hospitals + 2)
-        source = 0
-        sink = num_patients + n_hospitals + 1
-        
-        # Source to patients (each patient is 1 unit, 0 cost)
-        for i in range(1, num_patients + 1):
-            mf.add_edge(source, i, 1, 0)
-        
-        # Patients to hospitals
-        # Cost is Euclidean distance scaled
-        for i, patient in enumerate(patients):
-            for j, hospital in enumerate(hospitals):
-                hospital_node = num_patients + 1 + j
-                dist = math.hypot(
-                    patient['incident_latitude'] - hospital['lat'],
-                    patient['incident_longitude'] - hospital['lon']
-                )
-                cost = int(dist * 10000)
-                mf.add_edge(i + 1, hospital_node, 1, cost)
-        
-        # Hospitals to sink (limited by capacity, 0 cost)
-        for j, hospital in enumerate(hospitals):
-            hospital_node = num_patients + 1 + j
-            capacity = hospital.get('emergency_capacity', 50)
-            mf.add_edge(hospital_node, sink, capacity, 0)
-        
-        max_flow, total_cost = mf.min_cost_max_flow(source, sink, num_patients)
-        
-        # Collect distribution by looking at residual capacities
-        distribution = {h['name']: 0 for h in hospitals}
-        
-        for i in range(1, num_patients + 1):
-            for edge in mf.graph[i]:
-                v, cap, cost, rev_idx = edge
-                # edges to hospital nodes are > num_patients and <= num_patients + n_hospitals
-                if num_patients < v <= num_patients + n_hospitals:
-                    if cap == 0:  # Initial capacity was 1, so 0 means flow was routed
-                        hospital_idx = v - num_patients - 1
-                        distribution[hospitals[hospital_idx]['name']] += 1
-        
+
+        if not hospitals:
+            return {
+                'total_patients': len(patients),
+                'distributed_patients': 0,
+                'distribution': {},
+                'hospitals': [],
+                'overflow_warnings': ['No hospitals available'],
+            }
+
+        severity_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+        def get_value(item: Dict, key: str, default=0):
+            return item.get(key, default)
+
+        def hospital_name(hospital: Dict) -> str:
+            return get_value(hospital, 'name', 'Unknown Hospital')
+
+        def distance(patient: Dict, hospital: Dict) -> float:
+            return math.hypot(
+                patient['incident_latitude'] - get_value(hospital, 'lat', 0.0),
+                patient['incident_longitude'] - get_value(hospital, 'lon', 0.0),
+            )
+
+        def facility_score(hospital: Dict) -> float:
+            icu = get_value(hospital, 'available_icu_beds', get_value(hospital, 'total_icu_beds', 0))
+            general = get_value(hospital, 'available_general_beds', get_value(hospital, 'total_general_beds', 0))
+            ventilators = get_value(hospital, 'available_ventilators', 0)
+            capacity = get_value(hospital, 'emergency_capacity', 0)
+            doctors = hospital.get('doctors_by_specialty', {}) if isinstance(hospital, dict) else {}
+            doctor_count = sum(doctors.values()) if isinstance(doctors, dict) else 0
+
+            return (
+                0.30 * icu +
+                0.25 * general +
+                0.20 * ventilators +
+                0.15 * capacity +
+                0.10 * doctor_count
+            )
+
+        max_distance = 1.0
+        for patient in patients:
+            for hospital in hospitals:
+                max_distance = max(max_distance, distance(patient, hospital))
+
+        max_facility = max((facility_score(h) for h in hospitals), default=1.0) or 1.0
+
+        remaining_capacity = {
+            hospital_name(h): int(get_value(h, 'emergency_capacity', 50))
+            for h in hospitals
+        }
+        distribution = {hospital_name(h): 0 for h in hospitals}
+        allocations = []
+
+        sorted_patients = sorted(
+            patients,
+            key=lambda p: (-severity_rank.get(str(p.get('severity', 'low')).lower(), 1), str(p.get('patient_id', ''))),
+        )
+
+        for patient in sorted_patients:
+            severity = str(patient.get('severity', 'low')).lower()
+            candidates = [h for h in hospitals if remaining_capacity[hospital_name(h)] > 0]
+            if not candidates:
+                break
+
+            def score(hospital: Dict) -> float:
+                dist_score = 1.0 - min(1.0, distance(patient, hospital) / max_distance)
+                fac_norm = min(1.0, facility_score(hospital) / max_facility)
+
+                if severity == 'critical':
+                    # Prioritize proximity; lightly prefer smaller / minimal hospitals.
+                    return 0.85 * dist_score + 0.15 * (1.0 - fac_norm)
+                if severity == 'high':
+                    return 0.60 * dist_score + 0.40 * fac_norm
+                if severity == 'medium':
+                    return 0.35 * dist_score + 0.65 * fac_norm
+                # Low severity: favor the best-equipped hospital, distance is secondary.
+                return 0.20 * dist_score + 0.80 * fac_norm
+
+            chosen = max(candidates, key=score)
+            chosen_name = hospital_name(chosen)
+            remaining_capacity[chosen_name] -= 1
+            distribution[chosen_name] += 1
+            allocations.append({
+                'patient_id': patient.get('patient_id'),
+                'severity': severity,
+                'hospital': chosen_name,
+            })
+
         return {
-            'total_patients': num_patients,
-            'distributed_patients': max_flow,
+            'total_patients': len(patients),
+            'distributed_patients': sum(distribution.values()),
             'distribution': distribution,
             'hospitals': hospitals,
+            'allocations': allocations,
             'overflow_warnings': [
-                f"Hospital {h['name']} at capacity" 
-                for h in hospitals 
-                if distribution[h['name']] >= h.get('emergency_capacity', 50)
+                f"Hospital {h['name']} at capacity"
+                for h in hospitals
+                if remaining_capacity[hospital_name(h)] <= 0
             ]
         }

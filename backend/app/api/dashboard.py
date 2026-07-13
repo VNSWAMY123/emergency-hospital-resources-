@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 
 from app.database.connection import get_db
 from app.schemas import DashboardStats, HospitalResourceStatus, DisasterScenarioStats
@@ -13,9 +13,48 @@ from app.models import (
     AmbulanceStatus, EmergencyStatus
 )
 from app.algorithms import DisasterFlowOptimizer
-from app.services.sample_data import generate_disaster_scenario
+from app.services.sample_data import HOSPITALS, generate_disaster_scenario
 
 router = APIRouter()
+
+# In-memory fallback so the dashboard can display emergencies in demo mode.
+LAST_DISASTER_EMERGENCIES = []
+
+
+def _to_emergency_record(patient: dict, emergency_id: int) -> dict:
+    """Convert generated patient data into an EmergencyResponse-shaped record."""
+    return {
+        "id": emergency_id,
+        "patient_id": patient.get("patient_id", f"DEMO-{emergency_id}"),
+        "patient_name": patient.get("patient_name", "Unknown"),
+        "age": patient.get("age", 0),
+        "emergency_type": patient.get("emergency_type", "other"),
+        "severity": patient.get("severity", "low"),
+        "status": patient.get("status", "waiting"),
+        "incident_latitude": patient.get("incident_latitude", 0.0),
+        "incident_longitude": patient.get("incident_longitude", 0.0),
+        "address": patient.get("address", "Unknown"),
+        "medical_history": patient.get("medical_history"),
+        "allergies": patient.get("allergies"),
+        "current_medications": patient.get("current_medications"),
+        "ambulance_id": None,
+        "hospital_id": None,
+        "doctor_id": None,
+        "bed_id": None,
+        "route_distance": None,
+        "route_duration": None,
+        "created_at": datetime.now(),
+        "updated_at": None,
+    }
+
+
+def _cache_disaster_emergencies(patients: list[dict]) -> None:
+    """Cache the latest generated disaster emergencies in response shape."""
+    global LAST_DISASTER_EMERGENCIES
+    LAST_DISASTER_EMERGENCIES = [
+        _to_emergency_record(patient, index + 1)
+        for index, patient in enumerate(patients)
+    ]
 
 
 @router.get("/stats", response_model=DashboardStats)
@@ -124,59 +163,90 @@ async def get_all_hospital_resources(db: AsyncSession = Depends(get_db)):
 @router.post("/disaster-scenario")
 async def trigger_disaster_scenario(
     num_patients: int = 100,
-    db: AsyncSession = Depends(get_db)
+    db: Optional[AsyncSession] = Depends(get_db)
 ):
     """Trigger disaster scenario simulation"""
-    
-    # Get all hospitals
-    result = await db.execute(select(Hospital))
-    hospitals = result.scalars().all()
+
+    hospitals = []
+    db_available = db is not None
+
+    # Get all hospitals if the database is available; otherwise fall back to demo data.
+    if db_available:
+        try:
+            result = await db.execute(select(Hospital))
+            hospitals = result.scalars().all()
+        except Exception as exc:
+            print(f"Warning: Could not load hospitals from database: {exc}")
+            db_available = False
+
+    if not hospitals:
+        hospitals = HOSPITALS
+
+    def _hospital_value(hospital, key: str, default=None):
+        if isinstance(hospital, dict):
+            return hospital.get(key, default)
+        return getattr(hospital, key, default)
+
+    hospital_data = [
+        {
+            "id": _hospital_value(hospital, "id") or index + 1,
+            "name": _hospital_value(hospital, "name"),
+            "emergency_capacity": _hospital_value(hospital, "emergency_capacity"),
+            "lat": _hospital_value(hospital, "latitude"),
+            "lon": _hospital_value(hospital, "longitude"),
+            "available_icu_beds": _hospital_value(hospital, "available_icu_beds", _hospital_value(hospital, "total_icu_beds", 0)),
+            "available_general_beds": _hospital_value(hospital, "available_general_beds", _hospital_value(hospital, "total_general_beds", 0)),
+            "available_ventilators": _hospital_value(hospital, "available_ventilators", 0),
+            "doctors_by_specialty": _hospital_value(hospital, "doctors_by_specialty", {}),
+        }
+        for index, hospital in enumerate(hospitals)
+    ]
     
     # Generate disaster patients
     disaster_patients = generate_disaster_scenario(num_patients)
-    
-    # Get hospital capacity info
-    hospital_data = [
-        {
-            "id": h.id,
-            "name": h.name,
-            "emergency_capacity": h.emergency_capacity,
-            "lat": h.latitude,
-            "lon": h.longitude
-        }
-        for h in hospitals
-    ]
+    _cache_disaster_emergencies(disaster_patients)
     
     # Use min-cost max-flow to distribute patients optimally
     distribution = DisasterFlowOptimizer.distribute_patients(disaster_patients, hospital_data)
     
     # Store patients in database
-    for patient_data in disaster_patients:
-        emergency = Emergency(
-            patient_id=patient_data["patient_id"],
-            patient_name=patient_data["patient_name"],
-            age=patient_data["age"],
-            emergency_type=patient_data["emergency_type"],
-            severity=patient_data["severity"],
-            status=EmergencyStatus.WAITING,
-            incident_latitude=patient_data["incident_latitude"],
-            incident_longitude=patient_data["incident_longitude"],
-            address=patient_data["address"],
-            medical_history=patient_data["medical_history"],
-            allergies=patient_data["allergies"],
-            current_medications=patient_data["current_medications"],
-            created_at=datetime.now()
-        )
-        db.add(emergency)
-    
-    await db.commit()
+    if db_available:
+        try:
+            for patient_data in disaster_patients:
+                emergency = Emergency(
+                    patient_id=patient_data["patient_id"],
+                    patient_name=patient_data["patient_name"],
+                    age=patient_data["age"],
+                    emergency_type=patient_data["emergency_type"],
+                    severity=patient_data["severity"],
+                    status=EmergencyStatus.WAITING,
+                    incident_latitude=patient_data["incident_latitude"],
+                    incident_longitude=patient_data["incident_longitude"],
+                    address=patient_data["address"],
+                    medical_history=patient_data["medical_history"],
+                    allergies=patient_data["allergies"],
+                    current_medications=patient_data["current_medications"],
+                    created_at=datetime.now()
+                )
+                db.add(emergency)
+
+            await db.commit()
+        except Exception as exc:
+            print(f"Warning: Could not persist disaster scenario to database: {exc}")
+            db_available = False
     
     return {
         "status": "disaster_scenario_activated",
         "total_patients": num_patients,
         "distribution": distribution,
-        "message": f"{num_patients} patients generated and distributed across hospitals"
+        "message": f"{num_patients} patients generated and distributed across hospitals",
+        "demo_mode": not db_available
     }
+
+
+def get_last_disaster_emergencies():
+    """Return the latest disaster patients generated in demo mode."""
+    return LAST_DISASTER_EMERGENCIES
 
 
 @router.get("/analytics/emergencies-per-day")
